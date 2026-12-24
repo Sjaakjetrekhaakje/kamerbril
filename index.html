@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Kamerbril</title>
+<style>
+body{margin:0;background:#101c2c;color:#eef4ff;font:16px system-ui,sans-serif;overflow:hidden;touch-action:none}
+#start{padding:24px;max-width:30rem;margin:auto;height:100vh;overflow:auto;box-sizing:border-box}
+input,#go{width:100%;box-sizing:border-box;padding:14px;border-radius:12px;border:0;font:inherit;margin:8px 0}
+#go{background:#ffd166;color:#101c2c;font-weight:700}
+#vr{position:fixed;inset:0;display:none;background:#000}
+.eye{position:absolute;top:0;bottom:0;width:50%;overflow:hidden}
+.eye+.eye{left:50%;border-left:2px solid #000;box-sizing:border-box}
+video{width:100%;height:100%;object-fit:cover}
+.win,.dock,.cur{position:absolute;transform:translate(-50%,-50%)}
+.win{width:70%;background:#1b2b44ee;border-radius:14px;padding:6px;display:none}
+.bar{display:flex;justify-content:space-between;font-size:12px;padding:2px 4px 6px}
+.win iframe,.ph{width:100%;aspect-ratio:16/9;border:0;border-radius:8px;display:block;pointer-events:none}
+.ph{display:grid;place-items:center;font-size:12px}
+.btn{background:#eef4ff;color:#101c2c;border-radius:20px;padding:4px 10px;font-size:12px;font-weight:700;white-space:nowrap}
+.win{backdrop-filter:blur(14px);background:#ffffff26!important;border:1px solid #fff6}
+.apps{display:flex;gap:14px;justify-content:center;padding:10px}
+.apps .btn{width:64px;height:64px;border-radius:18px;display:grid;place-items:center;padding:0;background:#ffffffd9}
+.help{font-size:11px;line-height:1.6;margin:4px}
+.win{border-radius:22px!important;background:#0b1220a6!important;border-color:#ffffff40!important;padding:10px!important}
+.bar{align-items:center;gap:6px;font-weight:600}.bar span:first-child{margin-right:auto}
+.apps .btn{background:#ffffff1f;color:#fff;border:1px solid #ffffff40;font-size:11px}
+.keys{display:flex;flex-wrap:wrap;gap:4px;justify-content:center}.keys .btn{min-width:18px;text-align:center;border-radius:8px;padding:7px 5px}
+.q{background:#fff2;border-radius:8px;padding:6px;margin-bottom:6px;font-size:13px;min-height:1.2em}
+.res .btn{display:block;margin-top:4px;overflow:hidden;text-overflow:ellipsis}
+.cur{width:14px;height:14px;border-radius:50%;border:3px solid #ffd166;display:none;z-index:99}
+.cur.on{background:#ffd166}
+.msg{position:absolute;top:8%;width:100%;text-align:center;font-size:12px;text-shadow:0 1px 3px #000}
+</style>
+</head>
+<body>
+<div id="start">
+<h1>Kamerbril</h1>
+<ul><li>Vuist: menu openen of sluiten</li><li>Wijzen en stilhouden: klikken</li><li>Knijpen: klikken of slepen</li><li>Twee handen knijpen en schuin uit elkaar of naar elkaar: groter of kleiner</li><li>Vredesteken: afspelen of pauze</li><li>Open hand 1,5 seconde stil: app sluiten</li><li>Drie vingers omhoog: venster terug naar het midden</li></ul>
+<label>YouTube-link<input id="yt" value="https://youtu.be/M7lc1UVf-VE"></label>
+<label>YouTube API-sleutel (alleen nodig om te zoeken)<input id="key" type="password"></label>
+<button id="go">Start en doe de telefoon in de bril</button>
+<p id="err"></p>
+</div>
+<div id="vr"></div>
+<script src="https://open.spotify.com/embed/iframe-api/v1" async></script>
+<script>
+let spotify;
+window.onSpotifyIframeApiReady=api=>window.spApi=api;
+const $=s=>document.querySelector(s),vr=$('#vr');
+const eyes=[0,1].map(i=>{
+  const e=document.createElement('div');e.className='eye';
+  e.innerHTML=`<video autoplay muted playsinline></video><div class="msg">Laden…</div>
+  <div class="win" data-w="yt"><div class="bar"><span>YouTube</span><span class="btn pin" data-a="pin">Volgt mee</span><span class="btn" data-a="close">Sluit</span></div><div class="body"></div><span class="btn" data-a="play">Speel / pauze</span> <span class="btn" data-a="kb">Zoeken ⌨</span><div class="res"></div></div>
+  <div class="win" data-w="sp"><div class="bar"><span>Spotify</span><span class="btn pin" data-a="pin">Volgt mee</span><span class="btn" data-a="close">Sluit</span></div><div class="body"></div><span class="btn" data-a="play">Speel / pauze</span></div>
+  <div class="win" data-w="kb"><div class="bar"><span>Zoek op YouTube</span><span class="btn" data-a="close">Sluit</span></div><div class="q"></div><div class="keys"></div></div>
+  <div class="win" data-w="menu"><div class="bar"><span>Apps</span><span class="btn" data-a="close">Sluit</span></div><div class="apps"><span class="btn" data-a="yt">YouTube</span><span class="btn" data-a="sp">Spotify</span><span class="btn" data-a="help">Uitleg</span></div></div>
+  <div class="win" data-w="help"><div class="bar"><span>Gebaren</span><span class="btn" data-a="close">Sluit</span></div><p class="help">Vuist: menu<br>Wijzen en stilhouden: klik<br>Knijpen: klikken of slepen<br>Twee handen knijpen: zoomen<br>Vredesteken: afspelen of pauze<br>Open hand stil: app sluiten<br>Drie vingers: naar het midden</p></div>
+  <div class="cur"></div><div class="cur"></div>`;
+  vr.append(e);return e;
+});
+const state={yt:{x:.5,y:.42,s:1,open:false},sp:{x:.5,y:.45,s:1,open:false},menu:{x:.5,y:.5,s:1,open:false},help:{x:.5,y:.5,s:1,open:false},kb:{x:.5,y:.55,s:1,open:false}};
+let active='yt',playing=false;
+let yaw=0,pitch=0,query='';const FX=50,FY=40;
+const wrap=a=>((a+540)%360)-180;
+function anchor(k){const s=state[k];if(s.pin){s.az=yaw+(s.x-.5)*FX;s.el=pitch-(s.y-.5)*FY}}
+addEventListener('deviceorientation',e=>{
+  if(e.alpha==null)return;
+  const d=Math.PI/180,a=e.alpha*d,b=e.beta*d,g=e.gamma*d;
+  const x=-(Math.cos(a)*Math.sin(g)+Math.sin(a)*Math.sin(b)*Math.cos(g)),y=-(Math.sin(a)*Math.sin(g)-Math.cos(a)*Math.sin(b)*Math.cos(g)),z=-Math.cos(b)*Math.cos(g);
+  yaw=Math.atan2(x,y)/d;pitch=Math.asin(Math.max(-1,Math.min(1,z)))/d;
+  let moved=false;
+  for(const s of Object.values(state))if(s.pin){s.x=.5+wrap(s.az-yaw)/FX;s.y=.5-(s.el-pitch)/FY;moved=true}
+  if(moved)render();
+});
+function render(){
+  for(const e of eyes){
+    e.querySelectorAll('.pin').forEach(p=>p.textContent=state[p.closest('.win').dataset.w].pin?'Staat vast':'Volgt mee');
+    e.querySelector('.q').textContent=query;
+  }
+  for(const e of eyes)for(const k in state){
+    const w=e.querySelector(`[data-w=${k}]`),s=state[k];
+    Object.assign(w.style,{display:s.open?'block':'none',left:s.x*100+'%',top:s.y*100+'%',transform:`translate(-50%,-50%) scale(${s.s})`,zIndex:k==='menu'||k==='kb'?5:k===active?3:2});
+  }
+}
+function fill(){
+  const id=($('#yt').value.match(/(?:v=|youtu\.be\/|shorts\/|embed\/)([\w-]{11})/)||[,'M7lc1UVf-VE'])[1];
+  eyes.forEach((e,i)=>{
+    e.querySelector('[data-w=yt] .body').innerHTML=`<iframe allow="autoplay" src="https://www.youtube.com/embed/${id}?enablejsapi=1&playsinline=1&controls=0&mute=${i}"></iframe>`;
+    e.querySelector('[data-w=sp] .body').innerHTML=i?'<div class="ph">Muziek speelt via Spotify</div>':'<div></div>';
+  });
+  const make=()=>window.spApi?spApi.createController(eyes[0].querySelector('[data-w=sp] .body div'),{uri:'spotify:playlist:37i9dQZF1DXcBWIGoYBM5M',height:150},c=>spotify=c):setTimeout(make,300);
+  make();
+}
+function video(id){
+  playing=true;
+  eyes.forEach(e=>e.querySelector('[data-w=yt] iframe').contentWindow.postMessage(JSON.stringify({event:'command',func:'loadVideoById',args:[id]}),'*'));
+}
+async function search(){
+  const key=$('#key').value.trim(),out=eyes.map(e=>e.querySelector('.res'));
+  const show=t=>out.forEach(o=>o.textContent=t);
+  state.kb.open=false;state.yt.open=true;active='yt';
+  if(!key)return show('Vul eerst een API-sleutel in op het startscherm.');
+  try{
+    const res=await fetch('https://www.googleapis.com/youtube/v3/search?'+new URLSearchParams({part:'snippet',type:'video',videoEmbeddable:'true',maxResults:3,q:query,key}));
+    const j=await res.json();if(!res.ok)throw Error(j.error.message);
+    show(j.items.length?'':'Niets gevonden.');
+    for(const o of out)for(const it of j.items){
+      const b=document.createElement('span');b.className='btn';b.dataset.a='video';b.dataset.id=it.id.videoId;
+      b.textContent=new DOMParser().parseFromString(it.snippet.title,'text/html').documentElement.textContent.slice(0,45);o.append(b);
+    }
+  }catch(e){show('Zoeken mislukt: '+e.message)}
+  render();
+}
+function act(a,win,el){
+  if(a==='pin'){state[win].pin=!state[win].pin;anchor(win);return render()}
+  if(a==='video')return video(el.dataset.id);
+  if(a==='kb'){state.kb.open=true;return render()}
+  if(a==='key'){const k=el.textContent;if(k==='Zoek')return search();query=k==='⌫'?query.slice(0,-1):k==='Spatie'?query+' ':query+k;return render()}
+  if(a==='close'){
+    if(win==='yt'&&playing)act('play','yt');
+    if(win==='sp')spotify&&spotify.pause();
+    state[win].open=false}
+  else if(a==='play'){
+    if(win==='sp')spotify&&spotify.togglePlay();
+    else{playing=!playing;eyes.forEach(e=>e.querySelector('[data-w=yt] iframe').contentWindow.postMessage(JSON.stringify({event:'command',func:playing?'playVideo':'pauseVideo',args:[]}),'*'))}
+  }else{state.menu.open=false;state[a].open=true;active=a;if(state[a].pin){state[a].x=state[a].y=.5;anchor(a)}}
+  render();
+}
+// positie van een landmark binnen één oog (object-fit: cover)
+function map(p,v){
+  const W=eyes[0].clientWidth,H=eyes[0].clientHeight,k=Math.max(W/v.videoWidth,H/v.videoHeight),w=v.videoWidth*k,h=v.videoHeight*k;
+  return{x:(p.x*w-(w-W)/2)/W,y:(p.y*h-(h-H)/2)/H};
+}
+const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,(a.z||0)-(b.z||0));
+const hands=[{},{}];let zoom=null;
+function gesture(l){
+  const up=[8,12,16,20].map(t=>dist(l[t],l[0])>dist(l[t-2],l[0])*1.15);
+  const n=up.filter(Boolean).length;
+  if(n===0)return'fist';
+  if(n===1&&up[0])return'point';
+  if(n===2&&up[0]&&up[1])return'peace';
+  if(n===3&&up[0]&&up[1]&&up[2])return'three';
+  if(n===4&&dist(l[4],l[17])>dist(l[0],l[9]))return'open';
+  return'';
+}
+function gestures(h,l,g){
+  const now=performance.now(),p=l[9];
+  if(g!==h.g||(g==='open'&&dist(p,h.p)>.05)){h.g=g;h.t=now;h.p=p;h.done=false;return}
+  if(g==='point')return;
+  if(h.done||!g||now-h.t<(g==='open'?1500:450))return;
+  h.done=true;
+  if(g==='fist'){state.menu.open=!state.menu.open}
+  else if(g==='peace'&&state[active].open&&(active==='yt'||active==='sp'))act('play',active);
+  else if(g==='three'){Object.assign(state[active],{x:.5,y:.45,s:1});anchor(active)}
+  else if(g==='open'&&state[active].open)act('close',active);
+}
+function hit(c){
+  const e=eyes[0].getBoundingClientRect(),X=e.left+c.x*e.width,Y=e.top+c.y*e.height;
+  const inside=el=>{const r=el.getBoundingClientRect();return r.width&&X>r.left-8&&X<r.right+8&&Y>r.top-8&&Y<r.bottom+8};
+  const win=[...eyes[0].querySelectorAll('.win')].filter(inside).sort((a,b)=>b.style.zIndex-a.style.zIndex)[0];
+  const btn=[...(win||eyes[0]).querySelectorAll('.btn')].find(inside);
+  return{btn,win:win?.dataset.w};
+}
+function update(list,v){
+  const pinched=[];
+  hands.forEach((h,i)=>{
+    const l=list[i];
+    eyes.forEach(e=>e.querySelectorAll('.cur')[i].style.display=l?'block':'none');
+    if(!l){h.on=false;h.drag=null;h.g='';return}
+    const g0=gesture(l);
+    const c=map(g0==='point'?l[8]:{x:(l[4].x+l[8].x)/2,y:(l[4].y+l[8].y)/2},v);
+    const r=dist(l[4],l[8])/(dist(l[0],l[9])||1),was=h.on;
+    const g=g0;
+    h.on=g!=='fist'&&g!=='point'&&(was?r<.5:r<.3);
+    // wijzen en stilhouden = klikken
+    let prog=0;
+    if(g==='point'){
+      const t=hit(c),el=t.btn;
+      if(el!==h.el){h.el=el;h.since=performance.now();h.clicked=false}
+      if(el&&!h.clicked){prog=(performance.now()-h.since)/900;if(prog>=1){h.clicked=true;act(el.dataset.a,t.win,el)}}
+    }else h.el=null;
+    eyes.forEach(e=>e.querySelectorAll('.cur')[i].style.scale=1+Math.min(prog,1)*1.5);
+    gestures(h,l,h.on?'':g);
+    eyes.forEach(e=>{const d=e.querySelectorAll('.cur')[i];d.style.left=c.x*100+'%';d.style.top=c.y*100+'%';d.classList.toggle('on',h.on)});
+    if(h.on&&!was){
+      const t=hit(c);
+      if(t.btn)act(t.btn.dataset.a,t.win,t.btn);
+      else if(t.win){active=t.win;h.drag={k:t.win,dx:state[t.win].x-c.x,dy:state[t.win].y-c.y}}
+    }
+    if(!h.on)h.drag=null;else pinched.push(c);
+    h.c=c;
+  });
+  if(pinched.length===2&&state[active].open){
+    const d=dist(pinched[0],pinched[1])||.01;
+    zoom=zoom||{d,s:state[active].s};
+    state[active].s=Math.min(1.8,Math.max(.4,zoom.s*d/zoom.d));
+  }else{
+    zoom=null;
+    for(const h of hands)if(h.drag){state[h.drag.k].x=h.c.x+h.drag.dx;state[h.drag.k].y=h.c.y+h.drag.dy;anchor(h.drag.k)}
+  }
+  render();
+}
+const say=t=>eyes.forEach(e=>e.querySelector('.msg').textContent=t);
+try{$('#key').value=localStorage.getItem('ytkey')||''}catch{}
+for(const e of eyes)for(const k of [...'abcdefghijklmnopqrstuvwxyz0123456789','Spatie','⌫','Zoek']){
+  const b=document.createElement('span');b.className='btn';b.dataset.a='key';b.textContent=k;e.querySelector('.keys').append(b);
+}
+$('#go').onclick=async()=>{
+  try{localStorage.setItem('ytkey',$('#key').value.trim())}catch{}
+  window.DeviceOrientationEvent?.requestPermission?.().catch(()=>{});
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:1280},height:{ideal:720},frameRate:{ideal:120}}});
+    $('#start').style.display='none';vr.style.display='block';
+    await vr.requestFullscreen?.().catch(()=>{});
+    await screen.orientation?.lock?.('landscape').catch(()=>{});
+    navigator.wakeLock?.request('screen').catch(()=>{});
+    const track=stream.getVideoTracks()[0],max=track.getCapabilities?.().frameRate?.max;
+    if(max)await track.applyConstraints({width:{ideal:1280},height:{ideal:720},frameRate:{ideal:max}}).catch(()=>{});
+    const fps=Math.round(track.getSettings().frameRate||0);
+    const vids=eyes.map(e=>e.querySelector('video'));
+    vids.forEach(v=>v.srcObject=stream);
+    fill();
+    const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
+    const m=await import(base+'/vision_bundle.mjs');
+    const tracker=await m.HandLandmarker.createFromOptions(await m.FilesetResolver.forVisionTasks(base+'/wasm'),{
+      baseOptions:{delegate:'GPU',modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},
+      runningMode:'VIDEO',numHands:2});
+    say('Camera: '+fps+' fps. Maak een vuist voor het menu.');setTimeout(()=>say(''),6000);
+    let last=-1;const v=vids[0];
+    (function loop(){
+      if(v.readyState>1&&v.currentTime!==last){last=v.currentTime;update(tracker.detectForVideo(v,performance.now()).landmarks,v)}
+      requestAnimationFrame(loop);
+    })();
+  }catch(e){
+    const t='Starten lukt niet: '+e.message+'. Open de pagina via https en sta de camera toe.';
+    $('#err').textContent=t;say(t);
+  }
+};
+</script>
+</body>
+</html>
